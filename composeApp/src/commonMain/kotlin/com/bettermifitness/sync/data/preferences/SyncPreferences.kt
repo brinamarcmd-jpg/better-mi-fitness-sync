@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 
@@ -116,6 +117,13 @@ class SyncPreferences(
         }
     }
 
+    override suspend fun lastFullSyncEpochSeconds(): Long? =
+        dataStore.data.first()[LAST_FULL_SYNC_KEY]?.toLongOrNull()
+
+    override suspend fun updateLastFullSync(epochSeconds: Long) {
+        dataStore.edit { it[LAST_FULL_SYNC_KEY] = epochSeconds.toString() }
+    }
+
     suspend fun setAutoSync(enabled: Boolean) {
         dataStore.edit { it[AUTO_SYNC_KEY] = enabled.toString() }
     }
@@ -151,6 +159,7 @@ class SyncPreferences(
 
         private val LAST_SYNC_KEY = stringPreferencesKey("last_sync_time")
         private val LAST_BACKGROUND_SYNC_KEY = stringPreferencesKey("last_background_sync_time")
+        private val LAST_FULL_SYNC_KEY = stringPreferencesKey("last_full_sync_epoch")
         private val LAST_SYNC_STATUS_KEY = stringPreferencesKey("last_sync_status")
         private val LAST_SYNC_MESSAGE_KEY = stringPreferencesKey("last_sync_message")
         private val LAST_BACKGROUND_SYNC_STATUS_KEY =

@@ -177,17 +177,50 @@ class HealthDataNormalizerTest {
     }
 
     @Test
-    fun normalizeSleep_dropsSessionOnlyWhenNoValidStages() {
+    fun normalizeSleep_keepsStagelessSessionAsUnspecifiedBlock() {
         val session = SleepSession(
             startTime = 1_700_000_000L,
             endTime = 1_700_003_600L,
             stages = listOf(
-                SleepStage(1_700_002_000L, 1_700_001_000L, 2), // inverted
+                SleepStage(1_700_002_000L, 1_700_001_000L, 2), // inverted, unusable
             ),
             tzIn15Min = 32,
         )
         val out = HealthDataNormalizer.normalizeSleep(listOf(session))
-        assertTrue(out.isEmpty())
+        assertEquals(1, out.size)
+        assertEquals(1, out[0].stages.size)
+        assertEquals(1_700_000_000L, out[0].stages[0].startTime)
+        assertEquals(1_700_003_600L, out[0].stages[0].endTime)
+        assertEquals(
+            HealthDataNormalizer.MiSleepStageKind.UNKNOWN,
+            HealthDataNormalizer.miSleepStageKind(out[0].stages[0].stage),
+        )
+    }
+
+    @Test
+    fun normalizeSleep_dropsStagelessSessionShorterThanTenMinutes() {
+        val session = SleepSession(
+            startTime = 1_700_000_000L,
+            endTime = 1_700_000_300L,
+            stages = emptyList(),
+        )
+        assertTrue(HealthDataNormalizer.normalizeSleep(listOf(session)).isEmpty())
+    }
+
+    @Test
+    fun normalizeSleep_clampsStageOverlappingWakeInsteadOfDroppingIt() {
+        val session = SleepSession(
+            startTime = 1_700_000_000L,
+            endTime = 1_700_003_600L,
+            stages = listOf(
+                SleepStage(1_700_000_000L, 1_700_001_800L, 2),
+                SleepStage(1_700_001_800L, 1_700_003_700L, 3), // 100 s past wake
+            ),
+        )
+        val out = HealthDataNormalizer.normalizeSleep(listOf(session))
+        assertEquals(1, out.size)
+        assertEquals(2, out[0].stages.size)
+        assertEquals(1_700_003_600L, out[0].stages.last().endTime)
     }
 
     @Test

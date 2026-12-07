@@ -97,6 +97,18 @@ class SyncCoordinator(
         }
     }
 
+    /**
+     * Window for opportunistic background runs: 1 day while the last fully successful run
+     * is recent, widening automatically (see [BackgroundSyncWindow]) after an outage, a
+     * dead session that was just renewed, or a run in which some metric failed — so a day
+     * missed by Doze, a killed process or a failed Health write is filled in later instead
+     * of staying a permanent gap.
+     */
+    suspend fun backgroundRangeDays(): Int = BackgroundSyncWindow.daysFor(
+        lastFullSyncEpochSeconds = syncPreferences.lastFullSyncEpochSeconds(),
+        nowEpochSeconds = Clock.System.now().epochSeconds,
+    )
+
     private suspend fun runInternal(
         rangeDaysOverride: Int,
         requireAutoSync: Boolean,
@@ -195,6 +207,10 @@ class SyncCoordinator(
             if (recordAsBackground) {
                 syncPreferences.updateLastBackgroundSync(now)
             }
+        }
+
+        if (result.isFullSuccess) {
+            syncPreferences.updateLastFullSync(Clock.System.now().epochSeconds)
         }
 
         return when {

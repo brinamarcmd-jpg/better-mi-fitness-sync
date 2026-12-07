@@ -127,7 +127,13 @@ class MiDataClient(
                     message = message?.takeIf { it.isNotBlank() } ?: "Mi auth error (code $code)",
                 )
             }
-        } else if (message != null && MiApiException.looksLikeAuthMessage(message)) {
+        } else if (code == null && !obj.containsKey("result") &&
+            message != null && MiApiException.looksLikeAuthMessage(message)
+        ) {
+            // Only an envelope without a code AND without a result payload can be an auth
+            // error by message alone. A successful reply (code 0 or real data) whose text
+            // happens to mention "token"/"session" must not trigger a passport refresh —
+            // that rotates the passToken for nothing and can end in a bogus "sign in again".
             throw MiApiException.AuthExpired(message)
         }
     }

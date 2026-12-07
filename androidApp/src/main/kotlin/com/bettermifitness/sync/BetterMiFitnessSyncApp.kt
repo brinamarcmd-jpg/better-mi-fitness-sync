@@ -11,6 +11,6 @@ class BetterMiFitnessSyncApp : Application() {
         AutoSyncPlatform.init(this)
         initKoin()
         AutoSyncSchedule.restore()
-        AndroidForegroundAutoSync.register()
+        AndroidForegroundAutoSync.register(this)
     }
 }

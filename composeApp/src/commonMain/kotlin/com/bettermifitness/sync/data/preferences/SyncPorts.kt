@@ -18,6 +18,14 @@ interface CredentialsPort {
     suspend fun lastSessionRefreshEpochSeconds(): Long? = null
 
     /**
+     * Persists only a freshly rotated passToken, without touching the other session
+     * fields or the refresh stamp. Called mid-refresh the moment Xiaomi hands out the new
+     * token, so a later failing step cannot leave the retired one in storage.
+     * Default is a no-op for fakes.
+     */
+    suspend fun savePassToken(passToken: String) = Unit
+
+    /**
      * Stable device identity used across login, OTP, browser URL, and refresh.
      * Default is empty for fakes; the DataStore implementation generates once.
      */
@@ -36,6 +44,12 @@ interface SyncPreferencesPort {
     suspend fun updateLastBackgroundSync(timestamp: String)
     suspend fun updateLastSyncOutcome(status: String, message: String?)
     suspend fun updateLastBackgroundSyncOutcome(status: String, message: String?)
+
+    /** Epoch seconds of the last run in which every enabled metric succeeded, or null. */
+    suspend fun lastFullSyncEpochSeconds(): Long? = null
+
+    /** Stamps a run in which every enabled metric succeeded. Default no-op for fakes. */
+    suspend fun updateLastFullSync(epochSeconds: Long) = Unit
 }
 
 /**

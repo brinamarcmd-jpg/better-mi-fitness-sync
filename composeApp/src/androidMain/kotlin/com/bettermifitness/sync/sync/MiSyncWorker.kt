@@ -11,7 +11,8 @@ import org.koin.mp.KoinPlatform
 
 /**
  * Opportunistic background sync (WorkManager).
- * Mirrors iOS BGAppRefresh: last **1 day**, requires Auto-sync ON, no permission UI.
+ * Looks back **1 day** normally and widens automatically after missed runs
+ * ([SyncCoordinator.backgroundRangeDays]); requires Auto-sync ON, no permission UI.
  *
  * Retry policy:
  * - Success / partial success / skipped / not logged in / health unavailable → [Result.success]
@@ -31,7 +32,7 @@ class MiSyncWorker(
             ensureKoin()
             val coordinator = KoinPlatform.getKoin().get<SyncCoordinator>()
             val outcome = coordinator.run(
-                rangeDaysOverride = 1,
+                rangeDaysOverride = coordinator.backgroundRangeDays(),
                 requireAutoSync = true,
                 requestHealthPermissions = false,
                 recordAsBackground = true,

@@ -28,6 +28,12 @@ object HealthDataNormalizer {
 
     private const val HOUR_SEC = 3600L
 
+    /** Shortest stage-less sleep block worth writing (filters sensor blips). */
+    private const val MIN_STAGELESS_SLEEP_SECONDS = 10 * 60L
+
+    /** Mi stage code outside 1..5, mapped to "unspecified" asleep on both platforms. */
+    private const val UNSPECIFIED_SLEEP_STAGE = 0
+
     /**
      * Floor for buckets reduced by workout-overlap subtraction: keeps the record alive
      * through normalize (which drops non-positive values) so the corrected value
@@ -242,18 +248,31 @@ object HealthDataNormalizer {
         val clamped = HealthTimePolicy.clampInterval(start, endRaw, nowEpochSeconds)
             ?: return null
         val (clampedStart, end) = clamped
-        // Trim invalid stages (1.0.2 semantics); only drop the session when
-        // nothing valid remains.
+        // Clamp stages into the session window instead of dropping the ones that poke
+        // slightly outside it (a stage that ends a minute after wake_up_time used to be
+        // discarded, and with it possibly the whole night).
         val stageByStart = LinkedHashMap<Long, SleepStage>()
         for (stage in session.stages) {
-            val s = toEpochSeconds(stage.startTime)
-            val e = toEpochSeconds(stage.endTime)
+            val rawStart = toEpochSeconds(stage.startTime)
+            val rawEnd = toEpochSeconds(stage.endTime)
+            if (rawEnd <= rawStart) continue
+            val s = maxOf(rawStart, clampedStart)
+            val e = minOf(rawEnd, end)
             if (e <= s) continue
-            if (s < clampedStart || e > end) continue
             if (!HealthTimePolicy.isNotFuture(e, nowEpochSeconds)) continue
             stageByStart[s] = SleepStage(startTime = s, endTime = e, stage = stage.stage)
         }
-        if (stageByStart.isEmpty()) return null
+        // A session with valid bed/wake anchors but no usable stage detail (naps, partial
+        // cloud rows) is still real sleep. Keep it as one unspecified block rather than
+        // silently losing the night; richer rows for the same start overwrite it later.
+        if (stageByStart.isEmpty()) {
+            if (end - clampedStart < MIN_STAGELESS_SLEEP_SECONDS) return null
+            stageByStart[clampedStart] = SleepStage(
+                startTime = clampedStart,
+                endTime = end,
+                stage = UNSPECIFIED_SLEEP_STAGE,
+            )
+        }
         val stages = stageByStart.values.sortedBy { it.startTime }
         val inBedStart = toEpochSeconds(session.inBedStart)
             .takeIf { isPlausibleEpochSeconds(it) && it <= end } ?: clampedStart

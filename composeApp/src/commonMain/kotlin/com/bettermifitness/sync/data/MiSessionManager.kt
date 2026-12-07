@@ -11,6 +11,7 @@ import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -88,8 +89,36 @@ class MiSessionManager(
             )
         }
 
-        return@withLock try {
-            val refreshed = miAuth.refreshWithPassToken(current)
+        return@withLock refreshWithRetry(current)
+    }
+
+    /**
+     * Runs the passport refresh, retrying transient failures (flaky network, STS hiccup)
+     * a couple of times with a short pause. Each attempt reloads the stored credentials, so
+     * a passToken that was rotated and persisted mid-attempt is the one presented next.
+     * Dead-session and verification outcomes are final and never retried.
+     */
+    private suspend fun refreshWithRetry(initial: MiCredentials): SessionRefreshResult {
+        var attempt = 0
+        var current = initial
+        while (true) {
+            attempt++
+            val result = refreshOnce(current)
+            if (result !is SessionRefreshResult.TransientFailure || attempt >= MAX_REFRESH_ATTEMPTS) {
+                return result
+            }
+            delay(REFRESH_RETRY_DELAY_MS * attempt)
+            current = credentialsStore.loadCredentials() ?: return result
+        }
+    }
+
+    private suspend fun refreshOnce(current: MiCredentials): SessionRefreshResult {
+        return try {
+            val refreshed = miAuth.refreshWithPassToken(
+                credentials = current,
+                // Persist the rotated passToken immediately; see MiAuth.loginWithPassTokenCookies.
+                onPassTokenRotated = { credentialsStore.savePassToken(it) },
+            )
             credentialsStore.saveCredentials(refreshed)
             val effective = credentialsStore.loadCredentials() ?: refreshed
             activate(effective)
@@ -148,6 +177,9 @@ class MiSessionManager(
     }
 
     companion object {
+        private const val MAX_REFRESH_ATTEMPTS = 3
+        private const val REFRESH_RETRY_DELAY_MS = 4_000L
+
         /**
          * How long a session may go unrefreshed before we roll it forward.
          * Well inside Xiaomi's retirement window for a superseded passToken.

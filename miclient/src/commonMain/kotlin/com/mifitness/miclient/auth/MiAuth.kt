@@ -251,6 +251,7 @@ class MiAuth(
         credentials: MiCredentials,
         sid: String = PassportAuthUtils.DEFAULT_SID,
         callback: String = PassportAuthUtils.DEFAULT_STS_CALLBACK,
+        onPassTokenRotated: suspend (String) -> Unit = {},
     ): MiCredentials {
         if (credentials.passToken.isBlank()) {
             throw MiAuthException(
@@ -293,6 +294,7 @@ class MiAuth(
                 callback = callback,
                 previousPassToken = credentials.passToken,
                 previousCUserId = credentials.cUserId,
+                onPassTokenRotated = onPassTokenRotated,
             )
 
             val region = refreshed.region.takeIf { it.isNotBlank() }
@@ -618,6 +620,7 @@ class MiAuth(
         callback: String,
         previousPassToken: String?,
         previousCUserId: String,
+        onPassTokenRotated: suspend (String) -> Unit = {},
     ): MiCredentials {
         val accountCookies = cookieStorage.get(Url("https://account.xiaomi.com/"))
         val userId = accountCookies.firstOrNull { it.name == "userId" }?.value?.takeIf { it.isNotBlank() }
@@ -705,6 +708,11 @@ class MiAuth(
             )
         if (effectivePass != oldPass) {
             updatePassTokenCookie(cookieStorage, effectivePass)
+            // Xiaomi has now retired the old token. Hand the new one to the caller for
+            // persistence BEFORE any further network step: if the ssecurity harvest or the
+            // STS exchange fails (flaky mobile network, process killed), the stored token
+            // would otherwise be the dead one and the next refresh ends in a forced re-login.
+            persistRotatedPassToken(onPassTokenRotated, effectivePass)
         }
 
         var ssecurity = obj["ssecurity"]?.jsonPrimitive?.content.orEmpty()
@@ -714,6 +722,7 @@ class MiAuth(
             harvested.rotatedPassToken?.takeIf { it != effectivePass }?.let {
                 effectivePass = it
                 updatePassTokenCookie(cookieStorage, it)
+                persistRotatedPassToken(onPassTokenRotated, it)
             }
         }
         if (ssecurity.isEmpty()) {
@@ -776,6 +785,20 @@ class MiAuth(
             region = PassportAuthUtils.resolveRegion(region),
             cUserId = cUserId,
         )
+    }
+
+    /** Persisting must never break the refresh itself; the final save still happens later. */
+    private suspend fun persistRotatedPassToken(
+        sink: suspend (String) -> Unit,
+        passToken: String,
+    ) {
+        try {
+            sink(passToken)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // best effort
+        }
     }
 
     private suspend fun fetchMetaLoginData(
